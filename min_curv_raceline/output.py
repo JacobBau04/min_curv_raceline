@@ -14,6 +14,20 @@ def write_tum_csv(path, s, xy, psi, kappa, v, a_x, info=''):
     np.savetxt(path, data, delimiter='; ', fmt='%.6f', header=header, comments='# ')
 
 
+def write_lev_blocked_csv(path, s, xy, psi, kappa, v, a_x, w_right, w_left, info=''):
+    """The RoboRacer MPPI raceline format (same as mppi_bringup/.../lev_blocked.csv):
+    9 columns  s_m; x_m; y_m; psi_rad; kappa_radpm; vx_mps; ax_mps2; w_tr_right_m; w_tr_left_m
+    ';' separated, exactly 3 '#' header lines (Raceline Studio skips 3), column names last.
+    MPPI reads x, y, psi, vx; the opponent detector s, x, y, psi; the predictor s, x, y, psi, vx.
+    psi: ROS convention (atan2(dy, dx), 0 = +x). Rows evenly spaced, first point not repeated."""
+    data = np.column_stack([s, xy[:, 0], xy[:, 1], psi, kappa, v, a_x, w_right, w_left])
+    header = ('psi: ROS convention, atan2(dy, dx), 0 = +x, CCW positive; evenly spaced, '
+              'first point not repeated\n'
+              + (info if info else 'min_curv_raceline') + '\n'
+              + 's_m; x_m; y_m; psi_rad; kappa_radpm; vx_mps; ax_mps2; w_tr_right_m; w_tr_left_m')
+    np.savetxt(path, data, delimiter=';', fmt='%.6f', header=header, comments='# ')
+
+
 def write_mpc_csv(path, xy, psi, v, info=''):
     """Lab 7 MPC format: x, y, yaw, v (comma separated, '#' comments skipped by np.loadtxt).
     info goes on header line 2: the Lab 7 run recorder saves that line with every run

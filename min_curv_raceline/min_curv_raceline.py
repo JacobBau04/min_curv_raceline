@@ -13,7 +13,7 @@ Pipeline (matches the summary):
 
 
 
-  ros2 run min_curv_raceline min_curv_raceline --params src/min_curv_raceline/config/params_noSlipMPC.yaml --name levine_mincurv_m
+  ros2 run min_curv_raceline min_curv_raceline --params src/min_curv_raceline/config/params_noSlipMPC.yaml
 """
 import argparse
 import os
@@ -189,9 +189,27 @@ def main():
             f'sigma={disc["smoothing_sigma"]}, safety_margin={veh["safety_margin"]}, '
             f'predicted lap {t_lap:.2f} s, params={os.path.basename(params_path)}')
     output.write_tum_csv(tum_path, s, xy, psi, kappa, v, a_x, info)
-    output.write_mpc_csv(mpc_path, xy, psi, v, info)
-    print(f'wrote {tum_path}\n{"overwrote" if mpc_existed else "wrote"} {mpc_path}')
-    print('  -> run  colcon build --packages-select mpc  so the MPC sees the new waypoints')
+    print(f'wrote {tum_path}')
+    if prm.get('write_mpc_csv', True):
+        output.write_mpc_csv(mpc_path, xy, psi, v, info)
+        print(f'{"overwrote" if mpc_existed else "wrote"} {mpc_path}')
+        print('  -> run  colcon build --packages-select mpc  so the MPC sees the new waypoints')
+
+    # Optional: the RoboRacer MPPI format (lev_blocked.csv layout, 9 columns with track widths).
+    # Widths = distance along each output point's normal to the nearest wall on that side,
+    # measured on the map (needs map_yaml); without a map, NaN.
+    lev_path = prm.get('lev_blocked_csv')
+    if lev_path:
+        lev_path = os.path.expanduser(lev_path)
+        if cmap is not None:
+            n_out = np.column_stack((-np.sin(psi), np.cos(psi)))          # + = left
+            lo, hi = cmap.normal_bounds(xy, n_out, 0.01)
+            w_left, w_right = hi, -lo
+        else:
+            w_left = w_right = np.full(len(s), np.nan)
+        os.makedirs(os.path.dirname(lev_path), exist_ok=True)
+        output.write_lev_blocked_csv(lev_path, s, xy, psi, kappa, v, a_x, w_right, w_left, info)
+        print(f'wrote {lev_path} (RoboRacer MPPI format)')
 
     output.plot_results(
         png_path, show=not args.no_plot, walls=None if cmap else walls, center=p,
