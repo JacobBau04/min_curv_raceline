@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Raceline Studio · min_curv_raceline</title>
+<script src="/static/chart.umd.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font-family: 'Inter', system-ui, sans-serif; background: #0f172a; color: #e2e8f0; font-size: 13px;
+         display: flex; flex-direction: column; overflow: hidden; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; } ::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+  header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: #0f172a; border-bottom: 1px solid #334155; }
+  header h1 { margin: 0; font-size: 17px; color: #60a5fa; }
+  header .sub { color: #64748b; font-size: 12px; }
+  header .spacer { flex: 1; }
+  select, input[type=text], input[type=number] { background: #1e293b; color: #e2e8f0; border: 1px solid #475569;
+         border-radius: 5px; padding: 4px 6px; font-size: 12px; }
+  input[type=number] { width: 78px; text-align: right; }
+  .btn { padding: 6px 14px; border-radius: 6px; font-size: 12px; font-weight: 500; cursor: pointer; border: none; }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .btn-primary { background: #3b82f6; color: #fff; } .btn-primary:hover:not(:disabled) { background: #2563eb; }
+  .btn-secondary { background: #334155; color: #e2e8f0; } .btn-secondary:hover:not(:disabled) { background: #475569; }
+  .btn-danger { background: #7f1d1d; color: #fecaca; }
+  .btn-sm { padding: 3px 9px; font-size: 11px; }
+  #main { flex: 1; display: flex; overflow: hidden; }
+  .side { width: 230px; background: #0f172a; border-right: 1px solid #334155; display: flex; flex-direction: column; overflow: hidden; }
+  .right { width: 320px; background: #0f172a; border-left: 1px solid #334155; overflow-y: auto; }
+  .sec-title { padding: 8px 12px; font-size: 11px; font-weight: 600; color: #94a3b8; text-transform: uppercase;
+         letter-spacing: 0.05em; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
+  .list { overflow-y: auto; padding: 4px; }
+  .item { padding: 3px 8px; border-radius: 4px; font-size: 11.5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item:hover { background: #1e293b; } .item.active { background: #1e3a8a; color: #bfdbfe; }
+  .folder { padding: 4px 6px; font-size: 11.5px; color: #cbd5e1; cursor: pointer; user-select: none; }
+  .folder:hover { color: #93c5fd; }
+  .center { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  #slotbar { display: flex; gap: 6px; align-items: center; padding: 6px 10px; background: #1e293b; border-bottom: 1px solid #334155; overflow-x: auto; min-height: 40px; }
+  .slot { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; border: 1px solid #475569;
+         font-size: 11.5px; cursor: pointer; white-space: nowrap; background: #0f172a; }
+  .slot.active { border-color: #3b82f6; box-shadow: 0 0 0 1px #3b82f6 inset; }
+  .slot .dot { width: 10px; height: 10px; border-radius: 50%; }
+  .slot .x, .slot .eye { color: #64748b; cursor: pointer; } .slot .x:hover, .slot .eye:hover { color: #e2e8f0; }
+  .slot.hidden-slot { opacity: 0.45; }
+  #mapwrap { flex: 1; position: relative; background: #020617; overflow: hidden; }
+  #map { position: absolute; inset: 0; cursor: grab; }
+  #legend { position: absolute; top: 10px; right: 10px; background: rgba(15,23,42,0.9); border: 1px solid #334155;
+         border-radius: 8px; padding: 8px 10px; font-size: 11px; width: 200px; }
+  #legend label { display: flex; align-items: center; gap: 6px; margin-top: 3px; cursor: pointer; }
+  .ramp { height: 10px; border-radius: 3px; margin: 4px 0 2px; background: linear-gradient(90deg,#dc2626,#f97316,#eab308,#22c55e,#06b6d4); }
+  #tip { position: absolute; pointer-events: none; background: rgba(15,23,42,0.95); border: 1px solid #475569;
+         border-radius: 6px; padding: 6px 8px; font-size: 11px; display: none; white-space: pre; font-family: ui-monospace, monospace; }
+  #bottom { height: 250px; border-top: 1px solid #334155; display: flex; flex-direction: column; background: #0f172a; }
+  .tabs { display: flex; gap: 2px; padding: 4px 8px 0; }
+  .tab { padding: 4px 12px; font-size: 11.5px; border-radius: 6px 6px 0 0; cursor: pointer; color: #94a3b8; }
+  .tab.active { background: #1e293b; color: #e2e8f0; }
+  .pane { flex: 1; background: #1e293b; position: relative; overflow: hidden; display: none; }
+  .pane.active { display: block; }
+  .pane canvas { position: absolute; inset: 6px; }
+  #log { margin: 0; padding: 8px 10px; height: 100%; overflow: auto; font-family: ui-monospace, monospace; font-size: 11.5px;
+         color: #cbd5e1; white-space: pre; }
+  #log .err { color: #fca5a5; } #log .warn { color: #fcd34d; }
+  .grp { border-bottom: 1px solid #334155; padding: 6px 12px 10px; }
+  .grp h3 { margin: 6px 0; font-size: 11px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 5px 0; }
+  .row .lbl { color: #cbd5e1; font-size: 12px; } .row .lbl small { color: #64748b; }
+  .row input[type=range] { flex: 1; accent-color: #3b82f6; min-width: 60px; }
+  .full { width: 100%; }
+  .derived { font-size: 11.5px; color: #94a3b8; line-height: 1.6; }
+  .derived b { color: #e2e8f0; font-weight: 500; }
+  .stat { font-size: 12px; color: #94a3b8; line-height: 1.7; }
+  .stat b { color: #e2e8f0; font-weight: 500; } .big { font-size: 20px; color: #e2e8f0; }
+  .check { display: flex; align-items: flex-start; gap: 6px; margin: 4px 0; font-size: 11.5px; color: #cbd5e1; cursor: pointer; }
+  .check code { color: #93c5fd; font-size: 10.5px; word-break: break-all; }
+  .note { font-size: 11px; color: #64748b; margin-top: 4px; line-height: 1.4; }
+  #status { font-size: 12px; color: #94a3b8; min-width: 160px; }
+  .toast { position: fixed; bottom: 20px; right: 20px; padding: 10px 16px; border-radius: 8px; background: #1e293b;
+         border: 1px solid #334155; font-size: 12.5px; z-index: 100; opacity: 0; transition: opacity 0.3s; pointer-events: none; max-width: 460px; }
+  .toast.show { opacity: 1; } .toast.error { border-color: #b91c1c; color: #fecaca; } .toast.ok { border-color: #15803d; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Raceline Studio</h1><span class="sub">min_curv_raceline · minimum-curvature line + speed profile</span>
+  <span class="spacer"></span>
+  <span id="status"></span>
+  <button class="btn btn-primary" id="run-btn" onclick="runOptimizer()">▶ Run optimizer</button>
+  <button class="btn btn-danger" id="cancel-btn" onclick="cancelRun()" disabled>Cancel</button>
+</header>
+
+<div id="main">
+  <!-- Left: presets + saved racelines -->
+  <div class="side">
+    <div class="sec-title">Params presets <span style="font-weight:400;text-transform:none">config/</span></div>
+    <div class="list" id="presets" style="max-height: 38%;"></div>
+    <div class="sec-title">Saved racelines <span style="font-weight:400;text-transform:none">click = overlay</span></div>
+    <div class="list" id="racelines" style="flex:1"></div>
+  </div>
+
+  <!-- Center: slots, map, charts -->
+  <div class="center">
+    <div id="slotbar"><span style="color:#64748b;font-size:11.5px">Run the optimizer or click a saved raceline to show it here.</span></div>
+    <div id="mapwrap">
+      <canvas id="map"></canvas>
+      <div id="legend">
+        <div style="display:flex;justify-content:space-between"><span>slow</span><span id="vrange"></span><span>fast</span></div>
+        <div class="ramp"></div>
+        <label><input type="checkbox" id="show-map" checked onchange="draw()"> map</label>
+        <label><input type="checkbox" id="show-center" checked onchange="draw()"> centerline</label>
+        <label><input type="checkbox" id="show-band" checked onchange="draw()"> usable band (car can't cross)</label>
+        <label><input type="checkbox" id="show-others" checked onchange="draw()"> other slots</label>
+        <div class="note">drag = pan · wheel = zoom · double-click = fit</div>
+      </div>
+      <div id="tip"></div>
+    </div>
+    <div id="bottom">
+      <div class="tabs">
+        <div class="tab active" data-pane="speed">Speed</div>
+        <div class="tab" data-pane="kappa">Curvature</div>
+        <div class="tab" data-pane="alpha">Offset vs bounds</div>
+        <div class="tab" data-pane="clear">Wall clearance</div>
+        <div class="tab" data-pane="logp">Log</div>
+      </div>
+      <div class="pane active" id="pane-speed"><canvas id="ch-speed"></canvas></div>
+      <div class="pane" id="pane-kappa"><canvas id="ch-kappa"></canvas></div>
+      <div class="pane" id="pane-alpha"><canvas id="ch-alpha"></canvas></div>
+      <div class="pane" id="pane-clear"><canvas id="ch-clear"></canvas></div>
+      <div class="pane" id="pane-logp"><pre id="log"></pre></div>
+    </div>
+  </div>
+
+  <!-- Right: parameters, result, save -->
+  <div class="right">
+    <div class="sec-title">Parameters <span id="preset-name" style="font-weight:400;text-transform:none;color:#93c5fd"></span></div>
+    <div class="grp">
+      <h3>Track</h3>
+      <div class="row"><span class="lbl">centerline</span></div>
+      <select id="track_csv" class="full" onchange="trackChanged()"></select>
+      <div class="row"><span class="lbl">map (walls)</span></div>
+      <select id="map_yaml" class="full" onchange="mapChanged()"></select>
+      <div class="note">Without a map only the centerline's widths bound the line.</div>
+    </div>
+    <div id="form"></div>
+    <div class="grp">
+      <h3>Derived</h3>
+      <div class="derived" id="derived"></div>
+    </div>
+    <div class="sec-title">Result <span id="res-name" style="font-weight:400;text-transform:none;color:#93c5fd"></span></div>
+    <div class="grp"><div class="stat" id="result"><span style="color:#64748b">No line selected.</span></div>
+      <div id="use-params" style="margin-top:6px"></div></div>
+    <div class="sec-title">Save</div>
+    <div class="grp" id="save-grp">
+      <div class="note" id="save-note">Run the optimizer first: Save writes the selected run.</div>
+      <div class="row"><span class="lbl">name</span></div>
+      <input type="text" id="save-name" class="full" placeholder="race3_final_s36_m40_mu32_v54_b20">
+      <label class="check"><input type="checkbox" id="o-params" checked> <span>params yaml <code>config/params_&lt;name&gt;.yaml</code></span></label>
+      <label class="check"><input type="checkbox" id="o-lev" checked> <span>MPPI csv (9 col) <code>racelines/&lt;name&gt;.csv</code></span></label>
+      <label class="check"><input type="checkbox" id="o-tum" checked> <span>TUM csv <code>racelines/full_racelines/&lt;name&gt;_raceline.csv</code></span></label>
+      <label class="check"><input type="checkbox" id="o-png" checked> <span>plot <code>racelines/&lt;name&gt;_raceline.png</code></span></label>
+      <label class="check"><input type="checkbox" id="o-mpc"> <span>Lab 7 MPC csv <code id="mpc-dir">&lt;waypoints_dir&gt;</code></span></label>
+      <label class="check"><input type="checkbox" id="o-copy"> <span>also copy the MPPI csv into:</span></label>
+      <input type="text" id="copy-dir" class="full">
+      <div style="margin-top:8px"><button class="btn btn-primary full" id="save-btn" onclick="saveRun(false)" disabled>Save</button></div>
+      <div class="note">Existing files are only overwritten after you confirm.</div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

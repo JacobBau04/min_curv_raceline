@@ -1,0 +1,10 @@
+# levine_2nd_blocked: copy of particle_filter/maps/levine_2nd.yaml with the side
+# openings closed off and small noise specks cleared by make_centerline.py.
+# For min_curv_raceline only: the particle filter keeps using the full map.
+image: levine_2nd_blocked.pgm
+mode: trinary
+resolution: 0.05
+origin: [-23.692, -0.82, 0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
