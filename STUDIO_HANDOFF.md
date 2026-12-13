@@ -3,6 +3,8 @@
 Goal: a web UI for `python3 -m min_curv_raceline.min_curv_raceline`, in the style of
 `raceline_UI_f1tenth` (Raceline Studio).
 
+https://github.com/cedrichld/raceline_UI_f1tenth.git
+
 The version before any of this is in `~/roboracer_ws/src/min_curv_raceline` on the Jetson
 (full copy incl. .git and untracked files).
 
