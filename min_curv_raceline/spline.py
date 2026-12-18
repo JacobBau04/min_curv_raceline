@@ -42,6 +42,8 @@ def linearized_curvature(p, n, alpha_ref, kp, kpp):
     xd = kp @ (px + nx * alpha_ref)        # frozen x'
     yd = kp @ (py + ny * alpha_ref)        # frozen y'
     q = (xd ** 2 + yd ** 2) ** -1.5
+    # x'' = Kpp (px + nx alpha), y'' = Kpp (py + ny alpha); with x', y', q frozen,
+    # kappa = q (x' y'' - y' x'') = c (the alpha = 0 part) + G alpha (the rest).
     c = q * (xd * (kpp @ py) - yd * (kpp @ px))
     # kpp * ny[None, :] is kpp @ diag(ny): scales column j by ny[j]
     G = (q * xd)[:, None] * (kpp * ny[None, :]) - (q * yd)[:, None] * (kpp * nx[None, :])
@@ -58,6 +60,8 @@ def resample_closed_path(xy, ds):
     tau = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(closed, axis=0), axis=1))])
     cs = CubicSpline(tau, closed, bc_type='periodic')
 
+    # Arc length s(tau) = integral of |r'(tau)| (dense trapezoid sum); invert it by
+    # interpolation to place points every ds along the curve.
     tau_d = np.linspace(0.0, tau[-1], 50 * len(xy) + 1)
     speed = np.linalg.norm(cs(tau_d, 1), axis=1)
     s_d = cumulative_trapezoid(speed, tau_d, initial=0.0)

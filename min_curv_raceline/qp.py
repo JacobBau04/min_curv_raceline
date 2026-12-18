@@ -36,15 +36,19 @@ def solve_min_curvature_qp(c, G, alpha_min, alpha_max, kappa_max):
     """
 
 
+    # Convex QP: the cost is the squared norm of an affine function of alpha (Hessian
+    # 2 G^T G, positive semidefinite) and every constraint is linear, so OSQP finds the
+    # global optimum of this linearized problem. sum(kappa_i^2) stands in for the integral
+    # of kappa^2 over the lap because the points are equally spaced.
     alpha = cp.Variable(len(c))
-    kappa = c + G @ alpha
+    kappa = c + G @ alpha                  # linearized curvature at every point
     cost_function = cp.sum_squares(kappa)
     objective = cp.Minimize(cost_function)
 
     constraints = [
-      alpha >= alpha_min,
+      alpha >= alpha_min,                  # car centre stays inside the usable band
       alpha <= alpha_max,
-      kappa <= kappa_max,
+      kappa <= kappa_max,                  # steering limit: |kappa| <= tan(max_steer) / L
       kappa >= -kappa_max
     ]
 

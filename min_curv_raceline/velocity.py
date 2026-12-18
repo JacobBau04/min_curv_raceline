@@ -3,7 +3,9 @@ import numpy as np
 
 
 def cornering_cap(kappa, a_y_max, v_max):
-    """v_i = min(sqrt(a_y_max / |kappa_i|), v_max); straight sections (kappa = 0) get v_max."""
+    """v_i = min(sqrt(a_y_max / |kappa_i|), v_max); straight sections (kappa = 0) get v_max.
+
+    Steady cornering: a_y = v^2 |kappa| <= a_y_max  ->  v <= sqrt(a_y_max / |kappa|)."""
     abs_k = np.abs(kappa)
     v = np.full(len(kappa), float(v_max))
     curved = abs_k > 1e-9
@@ -82,5 +84,8 @@ def speed_profile(xy, kappa, a_y_max, a_x_max, a_brake_max, v_max):
 
 
 def lap_time(v, l):
-    """Time for one lap assuming constant acceleration on each segment."""
+    """Time for one lap assuming constant acceleration on each segment.
+
+    Constant acceleration -> mean speed on segment i is (v_i + v_{i+1}) / 2,
+    so dt_i = 2 l_i / (v_i + v_{i+1})."""
     return float(np.sum(2.0 * l / (v + np.roll(v, -1))))

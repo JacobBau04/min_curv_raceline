@@ -1,0 +1,38 @@
+# race3_final (new race3 track, map 2026-12-05) min-curvature line, same settings as the 12-02
+# Houston line race3_s36_m40_mu35 (~/old/RoboRacer_B/min_curv_raceline/config/params_race3_s36_m40_mu35.yaml):
+# max_steer 0.36, safety_margin 0.40, mu 0.35, a_x 3.2, a_brake 3.0, v_max 3. Only the paths differ.
+# Centerline + blocked map: make_centerline/ (seed from make_seed_from_map.py, counter-clockwise).
+# Run from ~/f1tenth_ws/src/min_curv_raceline:
+#   python3 -m min_curv_raceline.min_curv_raceline --params config/params_race3_final_s36_m40_mu32_v65_b25.yaml --no-plot
+
+track_csv: /home/nvidia/f1tenth_ws/src/min_curv_raceline/make_centerline/race3_final_centerline.csv
+map_yaml: /home/nvidia/f1tenth_ws/src/min_curv_raceline/make_centerline/race3_final_blocked.yaml
+output_dir: /home/nvidia/f1tenth_ws/src/min_curv_raceline/racelines
+output_name: race3_final_s36_m40_mu32_v65_b25
+waypoints_dir: /home/nvidia/f1tenth_ws/src/min_curv_raceline/racelines
+write_mpc_csv: false
+# MPPI's ';' csv (s; x; y; psi; kappa; vx; ax ...); copied to RoboRacer_B_est/mppi_bringup/waypoints/race3_final/
+lev_blocked_csv: /home/nvidia/f1tenth_ws/src/min_curv_raceline/racelines/race3_final_s36_m40_mu32_v65_b25.csv
+
+vehicle:
+  width: 0.31
+  wheelbase: 0.324
+  max_steer: 0.36
+  safety_margin: 0.4
+
+limits:
+  mu: 0.32
+  g: 9.81
+  a_x_max: 3.2
+  a_brake_max: 2.5
+  v_max: 6.5
+
+discretization:
+  ds_opt: 0.3
+  ds_out: 0.1
+  smoothing_sigma: 0.06
+
+optimizer:
+  max_iters: 10
+  tol: 0.005
+  clearance_repairs: 5
