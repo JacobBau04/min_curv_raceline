@@ -73,11 +73,14 @@ DEFAULT_MPPI_WAYPOINTS = next((c for c in MPPI_WAYPOINTS_CANDIDATES
                                if os.path.isdir(os.path.expanduser(c))),
                               MPPI_WAYPOINTS_CANDIDATES[0])
 
+# Gravity is not a form field: every run uses this, and it is written into the saved YAML
+# (limits.g) so the command line tool reads the same value.
+G = 9.81
 # Form fields and their types: values from the browser are coerced to these, so the saved
 # YAML and the CSV header line look the same as from a hand-written params file.
 FIELDS = {
     'vehicle': {'width': float, 'wheelbase': float, 'max_steer': float, 'safety_margin': float},
-    'limits': {'mu': float, 'g': float, 'a_x_max': float, 'a_brake_max': float, 'v_max': float},
+    'limits': {'mu': float, 'a_x_max': float, 'a_brake_max': float, 'v_max': float},
     'discretization': {'ds_opt': float, 'ds_out': float, 'smoothing_sigma': float},
     'optimizer': {'max_iters': int, 'tol': float, 'clearance_repairs': int},
 }
@@ -490,6 +493,8 @@ def _clean_params(form):
             if not np.isfinite(val):
                 raise ValueError(f'{group}.{k} is not a number')
             prm[group][k] = int(round(val)) if typ is int else float(round(val, 6))
+    lim = prm['limits']           # g goes back in after mu, where the YAML files have it
+    prm['limits'] = dict(mu=lim['mu'], g=G, **{k: v for k, v in lim.items() if k != 'mu'})
     track_csv = _check_known(form.get('track_csv', ''), 'centerline')
     prm['track_csv'] = _tilde(track_csv)
     prm['map_yaml'] = _tilde(_check_known(form['map_yaml'], 'map')) if form.get('map_yaml') else ''
@@ -497,8 +502,8 @@ def _clean_params(form):
         prm[k] = str(form.get(k) or '')
     prm['write_mpc_csv'] = bool(form.get('write_mpc_csv', False))
     lim, veh, disc = prm['limits'], prm['vehicle'], prm['discretization']
-    if lim['mu'] <= 0 or lim['g'] <= 0 or lim['a_x_max'] <= 0 or lim['a_brake_max'] <= 0:
-        raise ValueError('mu, g, a_x_max and a_brake_max must be > 0')
+    if lim['mu'] <= 0 or lim['a_x_max'] <= 0 or lim['a_brake_max'] <= 0:
+        raise ValueError('mu, a_x_max and a_brake_max must be > 0')
     if lim['v_max'] <= 0 or veh['wheelbase'] <= 0 or not 0 < veh['max_steer'] < 1.5:
         raise ValueError('v_max and wheelbase must be > 0, max_steer in (0, 1.5) rad')
     if disc['ds_opt'] < 0.05 or disc['ds_out'] < 0.01:

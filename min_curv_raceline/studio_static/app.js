@@ -13,7 +13,6 @@ const FIELDS = [
     ['v_max', 'v_max', 'm/s', 0.5, 10, 0.05, true],
     ['a_x_max', 'accel a_x_max', 'm/s²', 0.5, 10, 0.1, true],
     ['a_brake_max', 'brake a_brake_max', 'm/s²', 0.5, 10, 0.1, true],
-    ['g', 'g', 'm/s²', 9, 10, 0.01, false],
   ]],
   ['Discretization', 'discretization', [
     ['ds_opt', 'ds_opt (QP spacing)', 'm', 0.1, 1.0, 0.05, false],
@@ -26,6 +25,7 @@ const FIELDS = [
     ['clearance_repairs', 'clearance repairs', '', 0, 20, 1, false],
   ]],
 ];
+const G = 9.81;            // gravity: fixed (the server uses the same value), not a form field
 const PALETTE = ['#60a5fa', '#f59e0b', '#34d399', '#f472b6', '#a78bfa', '#f87171', '#22d3ee', '#facc15'];
 const RAMP = [[220, 38, 38], [249, 115, 22], [234, 179, 8], [34, 197, 94], [6, 182, 212]];
 
@@ -208,7 +208,7 @@ function getForm() {
 function formChanged() { updateDerived(); }
 function updateDerived() {
   const p = getForm(), v = p.vehicle, l = p.limits;
-  const ay = l.mu * l.g, kmax = Math.tan(v.max_steer) / v.wheelbase, need = v.width / 2 + v.safety_margin;
+  const ay = l.mu * G, kmax = Math.tan(v.max_steer) / v.wheelbase, need = v.width / 2 + v.safety_margin;
   document.getElementById('derived').innerHTML =
     `a_y max = mu·g = <b>${fmt(ay)}</b> m/s²<br>` +
     `kappa max = tan(steer)/L = <b>${fmt(kmax, 3)}</b> 1/m (min radius <b>${fmt(1 / kmax)}</b> m)<br>` +

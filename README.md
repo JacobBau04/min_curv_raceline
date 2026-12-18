@@ -100,8 +100,3 @@ CSV, the map and seed it came from.
 
 Names encode the settings: `race3_final_s36_m40_mu32_v54_b20` = track `race3_final`, max steering 0.36 rad, 0.40 m
 safety margin, friction 0.32, top speed 5.4 m/s, braking 2.0 m/s².
-
-## Credits
-
-Penn ESE 6150 (F1TENTH / RoboRacer), Group 12, fall 2026. The UI follows the layout of the team's Raceline Studio
-([raceline_UI_f1tenth](https://github.com/cedrichld/raceline_UI_f1tenth)).
