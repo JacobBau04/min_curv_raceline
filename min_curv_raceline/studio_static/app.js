@@ -37,6 +37,10 @@ let mapInfo = null;         // {path, meta, img}
 let centerline = null;      // {x, y} of the selected centerline CSV
 let view = {cx: 0, cy: 0, scale: 20};
 let job = null, logN = 0, pollTimer = null;
+let ncMap = null;           // tilde path of the source map picked in "New centerline"
+let ncStart = null;         // [x, y] start marker
+let picking = false;        // next click on the map sets ncStart
+let ncStash = null;         // slot visibility + active slot from before the source-map preview
 let charts = {};
 let slotSeq = 0;
 
@@ -78,7 +82,13 @@ async function init() {
   document.querySelectorAll('.tab').forEach(t => t.onclick = () => showTab(t.dataset.pane));
   window.addEventListener('resize', () => { draw(); });
   await refreshState();
-  if (STATE && STATE.presets.length) await loadPreset(STATE.presets[0].name);
+  if (!STATE || !STATE.presets.length) return;
+  // The server's start preset (the race3_final race-day one unless --preset says otherwise),
+  // else the newest one whose files are here.
+  const usable = STATE.presets.filter(p => !p.missing.length);
+  const pick = STATE.presets.find(p => p.name === STATE.start_preset) ||
+               usable.slice().sort((a, b) => b.mtime - a.mtime)[0] || STATE.presets[0];
+  await loadPreset(pick.name);
 }
 
 async function refreshState() {
@@ -89,12 +99,16 @@ async function refreshState() {
   pl.innerHTML = '';
   for (const p of s.presets) {
     const d = document.createElement('div');
-    d.className = 'item' + (PRESET && PRESET._name === p.name ? ' active' : '');
+    d.className = 'item' + (PRESET && PRESET._name === p.name ? ' active' : '') + (p.missing.length ? ' missing' : '');
     d.textContent = p.name.replace(/^params_/, '').replace(/\.yaml$/, '');
-    d.title = p.name; d.onclick = () => loadPreset(p.name);
+    d.dataset.name = p.name;
+    d.title = p.name + (p.missing.length ? '\nnot on this machine:\n  ' + p.missing.join('\n  ') : '');
+    d.onclick = () => loadPreset(p.name);
     pl.appendChild(d);
   }
   fillSelect('track_csv', s.centerlines);
+  document.getElementById('nc-maps').innerHTML =
+    s.source_maps.map(m => `<option value="${esc(m.path)}">${esc(m.name)}</option>`).join('');
   fillSelect('map_yaml', [{path: '', name: '(no map: centerline widths only)'}].concat(s.maps));
   const rl = document.getElementById('racelines');
   rl.innerHTML = '';
@@ -146,7 +160,8 @@ function fillSelect(id, items) {
 function setSelect(id, path) {
   const el = document.getElementById(id);
   if (path && ![...el.options].some(o => o.value === path)) {
-    const o = document.createElement('option'); o.value = path; o.textContent = path.split('/').pop() + ' (missing?)';
+    const o = document.createElement('option'); o.value = path; o.textContent = path.split('/').pop() + ' (not on this machine)';
+    o.dataset.missing = '1';
     el.appendChild(o);
   }
   el.value = path || '';
@@ -216,8 +231,12 @@ async function loadPreset(name) {
       if (p[group] && p[group][key] !== undefined) setField(`${group}.${key}`, p[group][key]);
   setSelect('track_csv', tilde(p.track_csv));
   setSelect('map_yaml', tilde(p.map_yaml || ''));
-  document.getElementById('preset-name').textContent = name;
-  document.querySelectorAll('#presets .item').forEach(d => d.classList.toggle('active', d.title === name));
+  const pn = document.getElementById('preset-name');
+  pn.textContent = name.replace(/^params_/, '').replace(/\.yaml$/, ''); pn.title = 'config/' + name;
+  document.querySelectorAll('#presets .item').forEach(d => d.classList.toggle('active', d.dataset.name === name));
+  const info = STATE.presets.find(x => x.name === name);
+  if (info && info.missing.length)
+    toast(`${name}: not on this machine: ${info.missing.join(', ')}. Pick a centerline and map below.`, 'error');
   document.getElementById('mpc-dir').textContent = (p.waypoints_dir || '<waypoints_dir>') + '/<name>.csv';
   document.getElementById('copy-dir').value = STATE.mppi_waypoints + '/' + trackPrefix();
   document.getElementById('save-name').value = p.output_name || suggestName();
@@ -238,9 +257,9 @@ function tilde(p) {   // the server sends ~/... paths; presets may hold absolute
 }
 
 async function trackChanged(rename = true) {
-  const path = document.getElementById('track_csv').value;
+  const sel = document.getElementById('track_csv'), path = sel.value;
   centerline = null;
-  if (path) {
+  if (path && !sel.selectedOptions[0]?.dataset.missing) {
     const c = await api('/api/centerline?path=' + encodeURIComponent(path));
     if (!c.error) centerline = c;
   }
@@ -248,21 +267,26 @@ async function trackChanged(rename = true) {
   updateDerived(); draw();
 }
 async function mapChanged() {
-  const path = document.getElementById('map_yaml').value;
-  if (!path) { mapInfo = null; fitView(); return; }
+  const sel = document.getElementById('map_yaml'), path = sel.value;
+  if (!path || sel.selectedOptions[0]?.dataset.missing) { mapInfo = null; fitView(); return; }
+  const m = await loadMap(path);
+  if (m.error) { toast(m.error, 'error'); mapInfo = null; return; }
+  mapInfo = m;
+  fitView();
+}
+async function loadMap(path) {
   const meta = await api('/api/map?path=' + encodeURIComponent(path));
-  if (meta.error) { toast(meta.error, 'error'); mapInfo = null; return; }
+  if (meta.error) return meta;
   const img = new Image();
   await new Promise(res => { img.onload = res; img.onerror = res; img.src = '/api/map.png?path=' + encodeURIComponent(path); });
-  mapInfo = {path, meta, img};
-  fitView();
+  return {path, meta, img};
 }
 
 // ───────────────────────── runs ─────────────────────────
 async function runOptimizer() {
   const r = await post('/api/run', getForm());
   if (r.error) { toast(r.error, 'error'); return; }
-  job = {id: r.job, prm: r.params, preset: PRESET ? PRESET._name : ''};
+  job = {id: r.job, kind: 'run', prm: r.params, preset: PRESET ? PRESET._name : ''};
   logN = 0;
   document.getElementById('log').innerHTML = '';
   appendLog(`── run ${r.job}: ${suggestName()} ──`);
@@ -272,6 +296,7 @@ async function runOptimizer() {
 }
 function setRunning(on) {
   document.getElementById('run-btn').disabled = on;
+  document.getElementById('nc-run').disabled = on;
   document.getElementById('cancel-btn').disabled = !on;
   if (!on) document.getElementById('status').textContent = '';
 }
@@ -289,7 +314,11 @@ async function poll() {
   document.getElementById('status').textContent = `running… ${fmt(r.elapsed, 0)} s`;
   if (r.state === 'running') return;
   clearInterval(pollTimer); setRunning(false);
-  if (r.state === 'done') {
+  if (r.state === 'done' && job.kind === 'centerline') {
+    const full = await api(`/api/job?id=${job.id}&since=${logN}&result=1`);
+    appendLog(`── finished in ${fmt(full.elapsed, 1)} s ──`);
+    await centerlineBuilt(full.result, job.name);
+  } else if (r.state === 'done') {
     const full = await api(`/api/job?id=${job.id}&since=${logN}&result=1`);
     appendLog(`── finished in ${fmt(full.elapsed, 1)} s ──`);
     const name = suggestName();
@@ -298,7 +327,9 @@ async function poll() {
     showTab('speed');
     toast(`Lap ~ ${fmt(full.result.lap_time)} s, ${fmt(full.result.length)} m`, 'ok');
   } else if (r.state === 'error') {
-    toast('The optimizer stopped: see the Log tab', 'error');
+    toast((job.kind === 'centerline' ? 'The centerline build' : 'The optimizer') + ' stopped: see the Log tab', 'error');
+  } else if (r.state === 'cancelled') {
+    toast('Run cancelled');
   }
   job = null;
 }
@@ -487,12 +518,26 @@ function draw() {
   } else {
     document.getElementById('vrange').textContent = '';
   }
+  if (ncStart && document.getElementById('newc').style.display !== 'none') {
+    const x = sx(ncStart[0]), y = sy(ncStart[1]);
+    ctx.strokeStyle = '#f472b6'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(x - 9, y - 9); ctx.lineTo(x + 9, y + 9); ctx.moveTo(x + 9, y - 9); ctx.lineTo(x - 9, y + 9); ctx.stroke();
+    ctx.fillStyle = '#f472b6'; ctx.font = '11px system-ui'; ctx.fillText('start', x + 11, y - 6);
+  }
 }
 function initMapControls() {
   const c = document.getElementById('map');
   let drag = null;
-  c.addEventListener('mousedown', e => { drag = {x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy}; c.style.cursor = 'grabbing'; });
-  window.addEventListener('mouseup', () => { drag = null; c.style.cursor = 'grab'; });
+  c.addEventListener('mousedown', e => {
+    if (picking) {
+      const r = c.getBoundingClientRect(), {W, H} = canvasSize();
+      setStart(view.cx + (e.clientX - r.left - W / 2) / view.scale, view.cy - (e.clientY - r.top - H / 2) / view.scale);
+      picking = false; c.classList.remove('picking'); document.getElementById('nc-pick').textContent = 'pick the start on the map';
+      return;
+    }
+    drag = {x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy}; c.style.cursor = 'grabbing';
+  });
+  window.addEventListener('mouseup', () => { drag = null; c.style.cursor = ''; });
   c.addEventListener('mousemove', e => {
     if (drag) {
       view.cx = drag.cx - (e.clientX - drag.x) / view.scale;
@@ -530,6 +575,83 @@ function hover(e) {
   t += `\nx ${fmt(d.x[best])}  y ${fmt(d.y[best])}`;
   tip.textContent = t; tip.style.display = 'block';
   tip.style.left = (mx + 16) + 'px'; tip.style.top = (my + 12) + 'px';
+}
+
+// ───────────────────────── new centerline ─────────────────────────
+function toggleNewCenter() {
+  const box = document.getElementById('newc'), open = box.style.display === 'none';
+  box.style.display = open ? '' : 'none';
+  document.getElementById('nc-toggle').textContent = open ? '✕ close' : '＋ new from a map';
+  if (!open) {
+    picking = false; document.getElementById('map').classList.remove('picking');
+    if (ncStash) {   // show the slots again, as they were
+      slots.forEach((sl, i) => { if (i < ncStash.vis.length) sl.visible = ncStash.vis[i]; });
+      active = Math.min(ncStash.active, slots.length - 1); ncStash = null; slotsChanged(false);
+    }
+    trackChanged(false); mapChanged();
+  }
+  else if (ncMap) ncMapChanged();
+  draw();
+}
+async function ncMapChanged() {
+  const typed = document.getElementById('nc-map').value.trim();
+  if (!typed) return;
+  const r = await post('/api/add-map', {path: typed});
+  if (r.error) { toast(r.error, 'error'); return; }
+  ncMap = r.path;
+  document.getElementById('nc-map').value = r.path;
+  const nm = document.getElementById('nc-name');
+  if (!nm.value || nm.dataset.auto === '1') { nm.value = r.name.replace(/\.ya?ml$/, ''); nm.dataset.auto = '1'; }
+  // Preview the source map alone, so the start can be picked on it.
+  const m = await loadMap(ncMap);
+  if (m.error) { toast(m.error, 'error'); return; }
+  if (!ncStash) ncStash = {vis: slots.map(sl => sl.visible), active};
+  mapInfo = m; centerline = null; active = -1; slots.forEach(sl => sl.visible = false);
+  slotsChanged(false); fitView();
+}
+function setStart(x, y) {
+  ncStart = [x, y];
+  document.getElementById('nc-sx').value = x.toFixed(2); document.getElementById('nc-sy').value = y.toFixed(2);
+  draw();
+}
+function ncStartTyped() {
+  const x = parseFloat(document.getElementById('nc-sx').value), y = parseFloat(document.getElementById('nc-sy').value);
+  ncStart = (isFinite(x) && isFinite(y)) ? [x, y] : null; draw();
+}
+function pickStart() {
+  picking = !picking;
+  document.getElementById('map').classList.toggle('picking', picking);
+  document.getElementById('nc-pick').textContent = picking ? 'click on the map… (again to stop)' : 'pick the start on the map';
+}
+async function buildCenterline(overwrite) {
+  if (!ncMap) { toast('Pick a source map first', 'error'); return; }
+  const name = document.getElementById('nc-name').value.trim();
+  const num = id => { const v = document.getElementById(id).value; return v === '' ? null : parseFloat(v); };
+  const body = {map_yaml: ncMap, name, cut_x: num('nc-cut'), cap: num('nc-cap'),
+                start: ncStart ? ncStart : null, overwrite};
+  const r = await post('/api/centerline-run', body);
+  if (r.error) { toast(r.error, 'error'); return; }
+  if (r.exists) {
+    if (confirm('These files already exist:\n\n' + r.exists.join('\n') + '\n\nOverwrite them?')) return buildCenterline(true);
+    return;
+  }
+  job = {id: r.job, kind: 'centerline', name};
+  logN = 0;
+  document.getElementById('log').innerHTML = '';
+  appendLog(`── centerline ${name} from ${ncMap} ──`);
+  setRunning(true); showTab('logp');
+  pollTimer = setInterval(poll, 400);
+}
+async function centerlineBuilt(res, name) {
+  ncStash = null;
+  await refreshState();
+  setSelect('track_csv', res.centerline);
+  setSelect('map_yaml', res.map);
+  await trackChanged(true);
+  await mapChanged();
+  appendLog(`centerline -> ${res.centerline}\nmap        -> ${res.map}\nplot       -> ${res.png}`);
+  appendLog('Selected both in Track: set the parameters and run the optimizer.');
+  toast(`Centerline ${name} built and selected`, 'ok');
 }
 
 // ───────────────────────── charts ─────────────────────────
@@ -581,6 +703,7 @@ function updateCharts() {
     ];
   } else charts.alpha.data.datasets = [];
   charts.alpha.update();
+  document.getElementById('alpha-note').style.display = (act && act.kind === 'run') ? 'none' : '';
   // clearance
   const cd = vis.filter(([s]) => s.d.clear).map(([s, i]) => line(s.name, xy(s.d.s, s.d.clear), s.color, {borderWidth: w(i)}));
   if (act && act.d.shrink) {
@@ -588,6 +711,11 @@ function updateCharts() {
     cd.push(line('required (width/2 + margin)', [{x: s0, y: act.d.shrink}, {x: s1, y: act.d.shrink}], '#ef4444', {borderDash: [6, 4], borderWidth: 1}));
   }
   charts.clear.data.datasets = cd; charts.clear.update();
+}
+function toggleLegend() {
+  const lg = document.getElementById('legend');
+  lg.classList.toggle('collapsed');
+  document.getElementById('lg-toggle').textContent = lg.classList.contains('collapsed') ? '▸' : '▾';
 }
 function showTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.pane === name));

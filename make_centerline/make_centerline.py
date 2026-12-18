@@ -11,6 +11,8 @@ Tracks (set TRACK below, or pass --track):
                  nothing to close off (the walls already form a closed loop)
   race2          particle_filter/maps/race2_remapped_edited.yaml, seed = race2_seed.csv,
                  nothing to close off
+  custom         any map that is one closed loop: --map, --seed (e.g. from
+                 make_seed_from_map.py) and --name. Raceline Studio runs it this way.
 
 Steps
   1. Block the side openings: copy the track's map and draw its block segments (world
@@ -101,12 +103,31 @@ TRACKS = {
         map=os.path.join(SRC, 'particle_filter', 'maps', 'race2_remapped_edited.yaml'),
         seed=os.path.join(HERE, 'race2_seed.csv'),
         block_segments={}),
+    # Any other map whose track is already one closed loop (nothing to close off), e.g. a seed
+    # from make_seed_from_map.py: give --map, --seed and --name. Raceline Studio uses this.
+    'custom': dict(map=None, seed=None, block_segments={}),
 }
 BLOCK_WIDTH_PX = 4          # thickness of the drawn walls (4 px = 0.2 m at 0.05 m/px)
 # Isolated blobs of non-free pixels this small (8-connected, not touching a wall) are scan
 # noise inside the hallways. They are cleared in the blocked copy, otherwise a sideways ray
 # stops on them and reports a ~0 m width. 16 px = 0.04 m^2 at 0.05 m/px.
 SPECK_MAX_PX = 16
+
+
+def _rel(path):
+    """path relative to the workspace src/ for the file headers ('/' separators); the
+    absolute path when that isn't possible (another drive on Windows)."""
+    try:
+        rel = os.path.relpath(path, SRC).replace(os.sep, '/')
+        if not rel.startswith('../'):
+            return rel
+    except ValueError:
+        pass
+    path = os.path.abspath(path)
+    home = os.path.expanduser('~')
+    if path.startswith(home + os.sep):
+        path = '~' + path[len(home):]
+    return path.replace(os.sep, '/')
 
 
 # ---------------------------------------------------------------- map
@@ -187,7 +208,7 @@ class GridMap:
         Image.fromarray(self.img).save(os.path.join(os.path.dirname(yaml_out), stem + '.pgm'))
         meta = dict(self.meta, image=stem + '.pgm')
         with open(yaml_out, 'w') as f:
-            f.write(f'# {stem}: copy of {os.path.relpath(self.yaml_path, SRC)} with the side\n'
+            f.write(f'# {stem}: copy of {_rel(self.yaml_path)} with the side\n'
                     '# openings closed off and small noise specks cleared by make_centerline.py.\n'
                     '# For min_curv_raceline only: the particle filter keeps using the full map.\n')
             yaml.safe_dump(meta, f, default_flow_style=None, sort_keys=False)
@@ -383,6 +404,8 @@ def main():
     trk = TRACKS[args.track]
     args.map = args.map or trk['map']
     args.seed = args.seed or trk['seed']
+    if not args.map or not args.seed:
+        ap.error(f'--track {args.track} needs --map and --seed')
     args.name = args.name or args.track
     segments = trk['block_segments']
     print(f'track: {args.track}')
@@ -431,7 +454,7 @@ def main():
 
     info = (f'{args.name} centerline, {len(p)} points every {ds_act:.3f} m, {length:.2f} m, '
             f'counter-clockwise, first point = start/finish. make_centerline.py: '
-            f'map {os.path.relpath(os.path.abspath(args.map), SRC)} '
+            f'map {_rel(os.path.abspath(args.map))} '
             f'{"with side openings closed" if segments else "with noise specks cleared"} '
             f'({os.path.basename(blocked_yaml)}), seed {os.path.basename(args.seed)}, '
             f'widths capped at {args.cap} m')

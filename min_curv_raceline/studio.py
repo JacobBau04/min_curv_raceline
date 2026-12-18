@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Raceline Studio for min_curv_raceline: a web UI around the same optimizer.
 
-Run (no ROS, no extra installs: Python's own http.server):
+Run (no ROS, no Flask: Python's own http.server; same packages as the command line tool):
     cd ~/f1tenth_ws/src/min_curv_raceline
     python3 -m min_curv_raceline.studio                 # http://localhost:5051
-    python3 -m min_curv_raceline.studio --port 5060 --no-browser
+    python3 -m min_curv_raceline.studio --port 5070 --no-browser
     python3 -m min_curv_raceline.studio --host 0.0.0.0  # reachable from other machines
+    python3 -m min_curv_raceline.studio --maps-dir ~/maps   # more maps for "New centerline"
+    python3 -m min_curv_raceline.studio --preset race3_final_s36_m40_mu32_v52_b20   # open another
 
 What it does
   * loads a params preset from config/ into a form (vehicle, limits, discretization,
@@ -15,6 +17,9 @@ What it does
   * shows the result on the map (line coloured by speed, usable band, centerline, start),
     speed / curvature / offset / clearance charts, lap time
   * loads saved racelines (racelines/ and the MPPI waypoints folder) as overlays to compare
+  * New centerline: map -> make_centerline/make_seed_from_map.py -> make_centerline.py
+    (--track custom), for tracks that are one closed loop around one inner wall; writes
+    make_centerline/<name>_centerline.csv, <name>_blocked.yaml/.pgm, <name>_seed.csv and a plot
   * Save writes the same files as the command line, under a name you choose:
       config/params_<name>.yaml                       (re-run it with --params)
       racelines/<name>.csv                            (RoboRacer MPPI 9-column format)
@@ -25,6 +30,7 @@ What it does
     Existing files are only overwritten after you confirm.
 """
 import argparse
+import glob
 import io
 import json
 import os
@@ -46,13 +52,26 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 import yaml
 
+from min_curv_raceline.paths import expand_path, tilde as _tilde
+
 PKG_DIR = Path(__file__).resolve().parent          # .../min_curv_raceline/min_curv_raceline
 REPO = PKG_DIR.parent                               # .../min_curv_raceline
 CONFIG_DIR = REPO / 'config'
 CENTER_DIR = REPO / 'make_centerline'
 RACELINE_DIR = REPO / 'racelines'
 STATIC_DIR = PKG_DIR / 'studio_static'
-DEFAULT_MPPI_WAYPOINTS = '~/f1tenth_gpu_ws/src/RoboRacer_B_est/mppi_bringup/waypoints'
+# The race code's waypoints folder (browsed, and the default copy target): the first that exists.
+MPPI_WAYPOINTS_CANDIDATES = [
+    '~/f1tenth_gpu_ws/src/RoboRacer_B_est/mppi_bringup/waypoints',   # the car
+    '~/f1tenth_gpu_ws/src/RoboRacer/mppi_bringup/waypoints',         # README layout
+    '~/f1tenth_ws/src/RoboRacer/mppi_bringup/waypoints',
+]
+# The preset the page opens with: the race-3 track (race3_final) with the race-day settings.
+DEFAULT_PRESET = 'params_race3_final_s36_m40_mu32_v54_b20.yaml'
+START_PRESET = DEFAULT_PRESET                      # set again in main() (--preset)
+DEFAULT_MPPI_WAYPOINTS = next((c for c in MPPI_WAYPOINTS_CANDIDATES
+                               if os.path.isdir(os.path.expanduser(c))),
+                              MPPI_WAYPOINTS_CANDIDATES[0])
 
 # Form fields and their types: values from the browser are coerced to these, so the saved
 # YAML and the CSV header line look the same as from a hand-written params file.
@@ -133,12 +152,65 @@ def worker_save(job_dir, spec_path):
         print(f'wrote {spec["png"]}')
 
 
+def worker_centerline(job_dir):
+    """Map -> seed loop -> centerline, with the two make_centerline/ scripts run in this
+    process (so Cancel stops everything): job_dir/params.json -> result.json.
+    Everything is written to job_dir/out first and moved into make_centerline/ only when
+    both steps worked, so a failed build leaves nothing behind."""
+    import runpy
+    job_dir = Path(job_dir)
+    prm = json.loads((job_dir / 'params.json').read_text())
+    name, map_yaml = prm['name'], prm['map_yaml']
+    tmp = job_dir / 'out'
+    tmp.mkdir()
+    seed_csv = tmp / f'{name}_seed.csv'
+
+    def script(path, argv):
+        print(f'\n$ python {Path(path).name} ' + ' '.join(argv[1:]), flush=True)
+        old = sys.argv
+        sys.argv = [str(path)] + argv[1:]
+        try:
+            runpy.run_path(str(path), run_name='__main__')
+        except SystemExit as e:
+            if e.code not in (None, 0):
+                print(e.code if isinstance(e.code, str) else f'ERROR: exit code {e.code}',
+                      flush=True)
+                sys.exit(2)
+        finally:
+            sys.argv = old
+
+    argv = ['seed', map_yaml, str(seed_csv)]
+    if prm.get('cut_x') is not None:
+        argv += ['--cut-x', str(prm['cut_x'])]
+    script(CENTER_DIR / 'make_seed_from_map.py', argv)
+    argv = ['centerline', '--track', 'custom', '--map', map_yaml, '--seed', str(seed_csv),
+            '--name', name, '--out-dir', str(tmp), '--cap', str(prm.get('cap', 1.5))]
+    if prm.get('start'):
+        argv += ['--start'] + [str(v) for v in prm['start']]
+    script(CENTER_DIR / 'make_centerline.py', argv)
+    for f in sorted(tmp.iterdir()):
+        shutil.move(str(f), str(CENTER_DIR / f.name))
+        print(f'saved {CENTER_DIR / f.name}', flush=True)
+    seed_csv = CENTER_DIR / seed_csv.name
+    out = dict(centerline=_tilde(CENTER_DIR / f'{name}_centerline.csv'),
+               map=_tilde(CENTER_DIR / f'{name}_blocked.yaml'),
+               png=_tilde(CENTER_DIR / f'{name}_centerline.png'),
+               seed=_tilde(seed_csv))
+    (job_dir / 'result.json').write_text(json.dumps(out))
+    print('done', flush=True)
+
+
 # ═══════════════════════════════════════════════════════════════════════════════════════
 # Server side
 # ═══════════════════════════════════════════════════════════════════════════════════════
 class Job:
-    def __init__(self, prm):
+    """One background run in its own process: the optimizer (kind 'run', worker_run) or a
+    centerline build (kind 'centerline', worker_centerline). Its console output is kept for
+    the Log tab; result.json is read when it ends."""
+
+    def __init__(self, prm, kind='run'):
         self.id = uuid.uuid4().hex[:12]
+        self.kind = kind
         self.dir = JOB_ROOT / self.id
         self.dir.mkdir(parents=True)
         self.prm = prm
@@ -148,15 +220,16 @@ class Job:
         self.started = time.time()
         self.elapsed = None
         (self.dir / 'params.json').write_text(json.dumps(prm))
+        flag = '--worker' if kind == 'run' else '--centerline-worker'
         self.proc = subprocess.Popen(
-            [sys.executable, '-u', '-m', 'min_curv_raceline.studio', '--worker', str(self.dir)],
+            [sys.executable, '-u', '-m', 'min_curv_raceline.studio', flag, str(self.dir)],
             cwd=str(REPO), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            env=_child_env())
+            encoding='utf-8', errors='replace', env=_child_env())
         threading.Thread(target=self._pump, daemon=True).start()
 
     def _pump(self):
         for line in self.proc.stdout:
-            self.log.append(line.rstrip('\n'))
+            self.log.append(_tilde_line(line.rstrip('\n')))
         code = self.proc.wait()
         self.elapsed = time.time() - self.started
         if self.state == 'cancelled':
@@ -166,8 +239,9 @@ class Job:
             self.state = 'done'
         else:
             self.state = 'error'
-            if not any(l.startswith(('ERROR', 'Traceback')) for l in self.log):
-                self.log.append(f'ERROR: optimizer exited with code {code}')
+            if not any(l.startswith(('ERROR', 'Traceback', '!!')) for l in self.log):
+                what = 'optimizer' if self.kind == 'run' else 'centerline build'
+                self.log.append(f'ERROR: {what} exited with code {code}')
 
     def cancel(self):
         if self.state == 'running':
@@ -178,6 +252,16 @@ class Job:
 
 JOBS = {}
 JOBS_LOCK = threading.Lock()
+SESSION_MAPS = set()        # map yamls typed into "New centerline" this session
+# Where to look for maps to build a centerline from (globs, ~ allowed); --maps-dir adds more.
+MAP_SEARCH = [
+    '~/f1tenth_gpu_ws/src/*/mppi_bringup/maps/*.yaml',
+    '~/f1tenth_gpu_ws/src/*/particle_filter/maps/*.yaml',
+    '~/f1tenth_ws/src/*/mppi_bringup/maps/*.yaml',
+    '~/f1tenth_ws/src/*/particle_filter/maps/*.yaml',
+    '~/f1tenth_ws/src/particle_filter/maps/*.yaml',
+    '~/sim_ws/src/f1tenth_gym_ros/maps/*.yaml',
+]
 SAVE_LOCK = threading.Lock()
 CMAP_CACHE = {}
 
@@ -185,22 +269,28 @@ CMAP_CACHE = {}
 def _child_env():
     env = dict(os.environ)
     env['MPLBACKEND'] = 'Agg'
+    env['PYTHONIOENCODING'] = 'utf-8'
     # The source tree first, so a stale installed copy of the package can't shadow it.
     env['PYTHONPATH'] = str(REPO) + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH')
                                      else '')
     return env
 
 
-def _tilde(path):
-    """Show paths under $HOME as ~/..."""
-    home = os.path.expanduser('~')
-    path = str(path)
-    return '~' + path[len(home):] if path.startswith(home + os.sep) else path
-
-
 def _list_presets():
-    files = sorted(CONFIG_DIR.glob('*.yaml'), key=lambda p: p.stat().st_mtime, reverse=True)
-    return [dict(name=p.name, mtime=p.stat().st_mtime) for p in files]
+    """Presets by name (the name encodes the settings, so related ones sit together), each
+    with the inputs it names that are not on this machine."""
+    out = []
+    for p in sorted(CONFIG_DIR.glob('*.yaml')):
+        try:
+            prm = yaml.safe_load(p.read_text()) or {}
+        except yaml.YAMLError:
+            prm = {}
+        missing = [str(prm.get(k)) for k in ('track_csv', 'map_yaml')
+                   if prm.get(k) and not os.path.isfile(expand_path(prm[k]))]
+        if not prm.get('track_csv'):
+            missing.append('track_csv (not set)')
+        out.append(dict(name=p.name, mtime=p.stat().st_mtime, missing=missing))
+    return out
 
 
 def _read_params(name):
@@ -210,19 +300,42 @@ def _read_params(name):
     return yaml.safe_load(path.read_text())
 
 
-def _known_paths(kind):
+def _is_map_yaml(y):
+    try:
+        meta = yaml.safe_load(Path(y).read_text()) or {}
+    except (yaml.YAMLError, OSError, UnicodeDecodeError):
+        return False
+    return isinstance(meta, dict) and 'image' in meta and 'resolution' in meta and \
+        (Path(y).parent / str(meta['image'])).is_file()
+
+
+def _source_maps():
+    """Map YAMLs of the race code (and anything typed in this session) to build a centerline
+    from: the folders in MAP_SEARCH, newest first."""
+    found = []
+    for pattern in MAP_SEARCH:
+        found += [Path(p) for p in glob.glob(os.path.expanduser(pattern))]
+    found += [Path(p) for p in SESSION_MAPS]
+    seen, out = set(), []
+    for p in sorted(found, key=lambda p: -p.stat().st_mtime if p.exists() else 0):
+        p = p.resolve()
+        if str(p) not in seen and _is_map_yaml(p):
+            seen.add(str(p))
+            out.append(p)
+    return out
+
+
+def _known_paths(kind, sources=True):
     """Centerline CSVs ('centerline') or map YAMLs ('map'): make_centerline/ plus every one
-    a preset refers to. Only these are offered and served."""
+    a preset refers to (plus, for maps, the source maps unless sources=False). Only these
+    are offered and served."""
     out = []
     if kind == 'centerline':
         out += sorted(CENTER_DIR.glob('*_centerline.csv'))
     else:
-        for y in sorted(CENTER_DIR.glob('*.yaml')):
-            try:
-                if 'image' in (yaml.safe_load(y.read_text()) or {}):
-                    out.append(y)
-            except yaml.YAMLError:
-                pass
+        out += [y for y in sorted(CENTER_DIR.glob('*.yaml')) if _is_map_yaml(y)]
+        if sources:
+            out += _source_maps()
     key = 'track_csv' if kind == 'centerline' else 'map_yaml'
     for p in CONFIG_DIR.glob('*.yaml'):
         try:
@@ -230,7 +343,7 @@ def _known_paths(kind):
         except yaml.YAMLError:
             continue
         if v:
-            out.append(Path(os.path.expanduser(v)))
+            out.append(Path(expand_path(v)))
     seen, res = set(), []
     for p in out:
         p = p.resolve() if p.exists() else p
@@ -241,9 +354,11 @@ def _known_paths(kind):
 
 
 def _check_known(path, kind):
-    p = Path(os.path.expanduser(path))
+    p = Path(expand_path(path))
     p = p.resolve() if p.exists() else p
-    if str(p) not in {str(k) for k in _known_paths(kind)} or not p.is_file():
+    if not p.is_file():
+        raise ValueError(f'{kind} file not found on this machine: {path}')
+    if str(p) not in {str(k) for k in _known_paths(kind)}:
         raise ValueError(f'unknown {kind} file: {path}')
     return p
 
@@ -259,9 +374,9 @@ def _list_racelines():
         if not root.is_dir():
             continue
         files = [p for p in root.rglob('*.csv') if p.is_file()]
-        files.sort(key=lambda p: (str(p.parent.relative_to(root)), -p.stat().st_mtime))
+        files.sort(key=lambda p: (p.parent.relative_to(root).as_posix(), -p.stat().st_mtime))
         tree[label] = dict(path=_tilde(root),
-                           files=[str(p.relative_to(root)) for p in files])
+                           files=[p.relative_to(root).as_posix() for p in files])
     return tree
 
 
@@ -397,7 +512,8 @@ def _params_yaml_text(prm, name, saved):
     """The YAML that reproduces this run from the command line."""
     doc = dict(track_csv=prm['track_csv'], map_yaml=prm['map_yaml'],
                output_dir=_tilde(RACELINE_DIR), output_name=name,
-               waypoints_dir=prm.get('waypoints_dir') or _tilde(RACELINE_DIR),
+               waypoints_dir=_tilde(expand_path(prm['waypoints_dir'])) if prm.get('waypoints_dir')
+               else _tilde(RACELINE_DIR),
                write_mpc_csv=bool(saved.get('mpc')))
     if saved.get('lev'):
         doc['lev_blocked_csv'] = _tilde(saved['lev'])
@@ -435,10 +551,10 @@ def api_save(body):
         wp = job.prm.get('waypoints_dir')
         if not wp:
             raise ValueError('MPC csv: the preset has no waypoints_dir')
-        paths['mpc'] = Path(os.path.expanduser(wp)) / f'{name}.csv'
+        paths['mpc'] = Path(expand_path(wp)) / f'{name}.csv'
     copy_dir = None
     if want.get('copy'):
-        copy_dir = Path(os.path.expanduser(str(body.get('copy_dir', '')).strip()))
+        copy_dir = Path(expand_path(str(body.get('copy_dir', '')).strip()))
         if not copy_dir.is_dir():
             raise ValueError(f'copy folder does not exist: {copy_dir}')
         if not want.get('lev'):
@@ -474,8 +590,56 @@ def api_save(body):
     return dict(written=[_tilde(p) for p in paths.values()], log=[_tilde_line(l) for l in log])
 
 
+def api_add_map(body):
+    """A map yaml typed by the user: check it and make it servable for this session."""
+    p = Path(expand_path(str(body.get('path', '')).strip().strip('"')))
+    if p.suffix.lower() not in ('.yaml', '.yml') or not p.is_file():
+        raise ValueError(f'not a map .yaml file: {body.get("path")}')
+    if not _is_map_yaml(p):
+        raise ValueError(f'{p.name}: no image/resolution in it, or its image is missing')
+    SESSION_MAPS.add(str(p.resolve()))
+    return dict(path=_tilde(p.resolve()), name=p.name)
+
+
+def api_centerline(body):
+    """Start a centerline build (make_seed_from_map.py + make_centerline.py) on a map."""
+    name = str(body.get('name', '')).strip()
+    if not NAME_RE.match(name) or name.endswith(('_centerline', '_blocked', '_seed')):
+        raise ValueError('name: letters, digits, _ . - only, like race3_final')
+    map_yaml = _check_known(body.get('map_yaml', ''), 'map')
+    prm = dict(name=name, map_yaml=str(map_yaml))
+    for k in ('cut_x', 'cap'):
+        v = body.get(k)
+        if v not in (None, ''):
+            v = float(v)
+            if not np.isfinite(v):
+                raise ValueError(f'{k} is not a number')
+            prm[k] = v
+    if prm.get('cap') is not None and not 0.3 <= prm['cap'] <= 10:
+        raise ValueError('cap must be 0.3 .. 10 m')
+    start = body.get('start')
+    if start not in (None, '', []):
+        start = [float(v) for v in start]
+        if len(start) != 2 or not all(np.isfinite(start)):
+            raise ValueError('start: x and y in metres')
+        prm['start'] = start
+    outs = [CENTER_DIR / f'{name}{suf}' for suf in
+            ('_seed.csv', '_centerline.csv', '_centerline.png', '_blocked.yaml', '_blocked.pgm')]
+    existing = [_tilde(p) for p in outs if p.exists()]
+    if existing and not body.get('overwrite'):
+        return dict(exists=existing)
+    with JOBS_LOCK:
+        if any(j.state == 'running' for j in JOBS.values()):
+            raise ValueError('a run is already going: wait or cancel')
+        job = Job(prm, kind='centerline')
+        JOBS[job.id] = job
+    return dict(job=job.id, params=prm)
+
+
 def _tilde_line(line):
-    return line.replace(os.path.expanduser('~') + os.sep, '~' + os.sep)
+    home = os.path.expanduser('~')
+    line = line.replace(home + os.sep, '~/').replace(home + '/', '~/')
+    return line.replace('\\', '/') if os.sep == '\\' else line
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -520,10 +684,12 @@ class Handler(BaseHTTPRequestHandler):
                     presets=_list_presets(),
                     centerlines=[dict(path=_tilde(p), name=p.name) for p in
                                  _known_paths('centerline') if p.is_file()],
-                    maps=[dict(path=_tilde(p), name=p.name) for p in _known_paths('map')
-                          if p.is_file()],
+                    maps=[dict(path=_tilde(p), name=p.name) for p in
+                          _known_paths('map', sources=False) if p.is_file()],
+                    source_maps=[dict(path=_tilde(p), name=p.name) for p in _source_maps()],
                     racelines=_list_racelines(), repo=_tilde(REPO),
-                    mppi_waypoints=_tilde(MPPI_WAYPOINTS)))
+                    mppi_waypoints=_tilde(MPPI_WAYPOINTS),
+                    start_preset=START_PRESET if (CONFIG_DIR / START_PRESET).is_file() else None))
             if url.path == '/api/preset':
                 return self._json(_read_params(q.get('name', '')))
             if url.path == '/api/map':
@@ -548,7 +714,7 @@ class Handler(BaseHTTPRequestHandler):
                 if job is None:
                     return self._json(dict(error='no such run'), 404)
                 since = int(q.get('since', 0))
-                out = dict(state=job.state, log=job.log[since:], n=len(job.log),
+                out = dict(state=job.state, kind=job.kind, log=job.log[since:], n=len(job.log),
                            elapsed=job.elapsed if job.elapsed is not None else
                            time.time() - job.started)
                 if job.state == 'done' and q.get('result'):
@@ -583,6 +749,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(dict(ok=True))
             if url.path == '/api/save':
                 return self._json(api_save(body))
+            if url.path == '/api/add-map':
+                return self._json(api_add_map(body))
+            if url.path == '/api/centerline-run':
+                return self._json(api_centerline(body))
             return self._send(404, b'not found', 'text/plain')
         except (ValueError, KeyError, OSError, json.JSONDecodeError, yaml.YAMLError,
                 subprocess.TimeoutExpired) as e:
@@ -590,24 +760,39 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global MPPI_WAYPOINTS
+    global MPPI_WAYPOINTS, START_PRESET
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--port', type=int, default=5051)
     ap.add_argument('--host', default='127.0.0.1',
                     help='127.0.0.1 = this machine only (default); 0.0.0.0 = whole network')
     ap.add_argument('--no-browser', action='store_true', help="don't open a browser tab")
+    ap.add_argument('--preset', default=DEFAULT_PRESET, metavar='FILE',
+                    help=f'config/ preset to open with (default: {DEFAULT_PRESET})')
     ap.add_argument('--mppi-waypoints', default=DEFAULT_MPPI_WAYPOINTS,
                     help='race code waypoints folder: browsed, and the default copy target')
+    ap.add_argument('--maps-dir', action='append', default=[], metavar='DIR',
+                    help='another folder of map .yaml files for "New centerline" (repeatable)')
     ap.add_argument('--worker', metavar='DIR', help=argparse.SUPPRESS)
+    ap.add_argument('--centerline-worker', metavar='DIR', help=argparse.SUPPRESS)
     ap.add_argument('--save', nargs=2, metavar=('DIR', 'SPEC'), help=argparse.SUPPRESS)
     args = ap.parse_args()
     if args.worker:
         return worker_run(args.worker)
+    if args.centerline_worker:
+        return worker_centerline(args.centerline_worker)
     if args.save:
         return worker_save(*args.save)
 
-    MPPI_WAYPOINTS = Path(os.path.expanduser(args.mppi_waypoints))
+    MPPI_WAYPOINTS = Path(expand_path(args.mppi_waypoints))
+    START_PRESET = Path(args.preset).name
+    if not START_PRESET.endswith('.yaml'):
+        START_PRESET += '.yaml'
+    if not START_PRESET.startswith('params_') and not (CONFIG_DIR / START_PRESET).is_file():
+        START_PRESET = 'params_' + START_PRESET
+    if not (CONFIG_DIR / START_PRESET).is_file():
+        print(f'  !! no preset {START_PRESET} in {_tilde(CONFIG_DIR)}: opening the newest one instead')
+    MAP_SEARCH.extend(os.path.join(d, '*.yaml') for d in args.maps_dir)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
     url = f'http://localhost:{args.port}'

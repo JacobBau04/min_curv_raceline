@@ -18,9 +18,8 @@ The work is split so the web UI (studio.py) can reuse it:
   info_line(...)      the settings line that goes into every CSV header
   write_outputs(...)  the CSV files;  plot(...)  the PNG / plot window
 
-
-
-  ros2 run min_curv_raceline min_curv_raceline --params src/min_curv_raceline/config/params_noSlipMPC.yaml
+Without ROS:  cd ~/f1tenth_ws/src/min_curv_raceline &&
+              python3 -m min_curv_raceline.min_curv_raceline --params config/<file>.yaml --no-plot
 """
 import argparse
 import os
@@ -30,6 +29,7 @@ import numpy as np
 import yaml
 
 from min_curv_raceline import output, spline, track, track_map, velocity
+from min_curv_raceline.paths import expand_path
 from min_curv_raceline.qp import solve_min_curvature_qp
 
 
@@ -92,7 +92,7 @@ def generate(prm, log=print):
     Returns a dict with the centerline, bounds, raceline and speed profile.
     Raises RacelineError when the track/settings can't give a line."""
     veh, lim, disc, opt = prm['vehicle'], prm['limits'], prm['discretization'], prm['optimizer']
-    track_csv = os.path.expanduser(prm['track_csv'])
+    track_csv = expand_path(prm['track_csv'])
 
     a_y_max = lim['mu'] * lim['g']
     kappa_max = np.tan(veh['max_steer']) / veh['wheelbase']
@@ -115,7 +115,7 @@ def generate(prm, log=print):
     map_yaml = prm.get('map_yaml')
     if map_yaml:
         # Distance field of the real map: catches walls in any direction, not just sideways.
-        cmap = track_map.ClearanceMap(map_yaml)
+        cmap = track_map.ClearanceMap(expand_path(map_yaml))
         lo_w, hi_w = alpha_lo, alpha_hi
         alpha_lo, alpha_hi = cmap.normal_bounds(p, n, shrink)
         if np.any(np.isnan(alpha_lo)):
@@ -258,9 +258,9 @@ def main():
     prm = load_params(params_path)
     if args.track:
         prm['track_csv'] = args.track
-    out_dir = os.path.expanduser(args.out_dir or prm['output_dir'])
+    out_dir = expand_path(args.out_dir or prm['output_dir'])
     name = args.name or prm['output_name']
-    wp_dir = os.path.expanduser(args.waypoints_dir or prm['waypoints_dir'])
+    wp_dir = expand_path(args.waypoints_dir or prm['waypoints_dir'])
 
     print(f'params: {params_path}')
     try:
@@ -279,7 +279,7 @@ def main():
     mpc_path = os.path.join(wp_dir, f'{name}.csv') if prm.get('write_mpc_csv', True) else None
     png_path = os.path.join(out_dir, f'{name}_raceline.png')
     # Optional: the RoboRacer MPPI format, 9 columns with track widths (needs map_yaml).
-    lev_path = os.path.expanduser(prm['lev_blocked_csv']) if prm.get('lev_blocked_csv') else None
+    lev_path = expand_path(prm['lev_blocked_csv']) if prm.get('lev_blocked_csv') else None
     info = info_line(prm, res, os.path.basename(params_path))
     write_outputs(res, info, tum_path=tum_path, mpc_path=mpc_path, lev_path=lev_path)
 
