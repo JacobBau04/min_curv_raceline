@@ -17,8 +17,51 @@ track, was on `race3_final_s36_m40_mu32_v52_b20`.
    solves `min ||c + G alpha||^2` subject to the bounds and the steering limit `|kappa| <= tan(max_steer) / wheelbase`
    (cvxpy + OSQP), until `alpha` stops changing. The finished spline is checked against the map at every output point;
    where it comes too close to a wall, the bounds are tightened and the QP solved again.
-4. **Speed.** Cornering cap `sqrt(mu g / |kappa|)`, then a forward pass (acceleration limit, friction circle) and a
+4. **Speed.** Cornering cap `sqrt(mu g / |kappa|)`, then a forward pass (acceleration limit, friction ellipse) and a
    backward pass (braking limit), capped at `v_max`. Gives the speed, the acceleration and the predicted lap time.
+
+## The math
+
+**Path as offsets.** The centerline is resampled to equally spaced points $p_i$ with left unit normals $n_i$. The
+raceline is $r_i = p_i + \alpha_i n_i$: one unknown per point, $\alpha_i > 0$ to the left.
+
+**Curvature.** A closed cubic spline through the $r_i$ gives the derivatives at the points as fixed linear maps of the
+coordinates, $x' = K' x$ and $x'' = K'' x$ (same for $y$; $K'$, $K''$ are $N \times N$ and depend only on $N$). The
+curvature is
+
+$$\kappa = \frac{x' y'' - y' x''}{(x'^2 + y'^2)^{3/2}}.$$
+
+With $x'$, $y'$ and the denominator frozen at the current $\alpha$, only $x'' = K''(p_x + n_x \alpha)$ and
+$y'' = K''(p_y + n_y \alpha)$ change with $\alpha$, so the curvature is linear in $\alpha$:
+
+$$\kappa \approx c + G\alpha, \qquad
+G = \operatorname{diag}(q\,x')\,K''\operatorname{diag}(n_y) - \operatorname{diag}(q\,y')\,K''\operatorname{diag}(n_x),
+\qquad q = (x'^2 + y'^2)^{-3/2}.$$
+
+**The QP.** Each iteration solves
+
+$$\min_\alpha \; \lVert c + G\alpha \rVert^2
+\quad \text{s.t.} \quad \alpha_{lo} \le \alpha \le \alpha_{hi}, \quad
+|c + G\alpha| \le \kappa_{max} = \frac{\tan \delta_{max}}{L}.$$
+
+The cost is the squared norm of an affine function and every constraint is linear, so the problem is convex and
+OSQP finds its global optimum. The tangents are then re-frozen at the new $\alpha$ and the QP solved again, until
+$\max_i |\Delta\alpha_i| <$ `tol`. $\kappa_{max}$ comes from the kinematic bicycle: turning radius $R = L / \tan\delta$.
+
+**Bounds from the map.** A Euclidean distance transform of the occupancy map gives $D(x)$, the distance from any point
+to the nearest wall in any direction. Point $i$ may use the interval of $\alpha$ around 0 where
+$D(p_i + \alpha n_i) \ge w/2 + \text{margin}$. The finished line is checked with $D$ at every output point; where it is
+too close, the bounds of the nearest optimization points are tightened and the QP solved again.
+
+**Speed profile.** With $a_{y,max} = \mu g$, steady cornering caps the speed at
+$v_i \le \min\left(\sqrt{a_{y,max} / |\kappa_i|},\ v_{max}\right)$. Starting from the slowest point, a forward pass
+applies the acceleration limit, keeping inside the friction ellipse:
+
+$$a_{x,i} = a_{x,max}\sqrt{1 - \left(\frac{v_i^2 |\kappa_i|}{a_{y,max}}\right)^2}, \qquad
+v_{i+1} \le \sqrt{v_i^2 + 2\,a_{x,i}\,l_i},$$
+
+where $l_i$ is the distance to the next point. A backward pass does the same with the braking limit, from point $i+1$
+back to $i$. With constant acceleration on each segment, the lap time is $T = \sum_i 2 l_i / (v_i + v_{i+1})$.
 
 ## Install
 
@@ -100,3 +143,9 @@ CSV, the map and seed it came from.
 
 Names encode the settings: `race3_final_s36_m40_mu32_v54_b20` = track `race3_final`, max steering 0.36 rad, 0.40 m
 safety margin, friction 0.32, top speed 5.4 m/s, braking 2.0 m/s².
+
+## Next steps
+
+- Make a faster optimizer for the minimum-time raceline, so that it can be used in real time on race day. Use
+  [global_racetrajectory_optimization](https://github.com/AhmadAmine998/global_racetrajectory_optimization) for more
+  optimal, physics-based raceline optimization, and then do the system identification that the optimizer needs.

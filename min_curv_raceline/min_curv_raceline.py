@@ -62,6 +62,9 @@ def load_params(path):
 
 def optimize_path(p, n, alpha_lo, alpha_hi, kappa_max, max_iters, tol, log=print):
     """Part A steps 3-5: sequential QP on the linearized curvature. Returns alpha (N,)."""
+    # Sequential QP: kappa is linear in alpha only while the tangents x', y' are frozen.
+    # Solve, freeze them again at the new alpha, repeat until alpha stops moving; then the
+    # linearization is exact at the result.
     kp, kpp = spline.closed_spline_matrices(len(p))
     alpha = np.zeros(len(p))                       # first guess: the centerline
     log(f'{"iter":>4} {"sum k^2 before":>15} {"max|d alpha| [m]":>17} {"max|k_lin|":>11}')
@@ -94,7 +97,8 @@ def generate(prm, log=print):
     veh, lim, disc, opt = prm['vehicle'], prm['limits'], prm['discretization'], prm['optimizer']
     track_csv = expand_path(prm['track_csv'])
 
-    a_y_max = lim['mu'] * lim['g']
+    a_y_max = lim['mu'] * lim['g']                 # tyre grip: |a_y| <= mu g
+    # Kinematic bicycle: turning radius R = L / tan(delta), so |kappa| = 1/R <= tan(delta_max) / L
     kappa_max = np.tan(veh['max_steer']) / veh['wheelbase']
     log(f'track:  {track_csv}')
     log(f'a_y_max = {a_y_max:.2f} m/s^2, kappa_max = {kappa_max:.3f} 1/m '

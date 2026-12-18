@@ -35,6 +35,8 @@ class ClearanceMap:
         self.h, self.w = img.shape
         # Pixel-centre distance to the nearest non-free pixel centre, minus half a pixel so
         # it measures to that pixel's edge (the wall surface). 0 inside walls.
+        # Euclidean distance transform: for every free pixel, the distance to the nearest
+        # wall pixel in any direction (exact, not just along rays).
         dist = distance_transform_edt(self.free) * self.res - self.res / 2.0
         self.dist = np.where(self.free, np.maximum(dist, 0.0), 0.0)
 

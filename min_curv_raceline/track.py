@@ -69,7 +69,8 @@ def smooth_and_resample(xy, w_right, w_left, ds, smoothing_sigma):
     Returns p (N, 2) points, n (N, 2) left unit normals, w_right (N,), w_left (N,), ds_actual.
     The first output point stays at the first input point (the start/finish line).
     """
-    # splprep(per=1) wants the closing point repeated; s = allowed sum of squared errors.
+    # splprep(per=1) wants the closing point repeated; s = allowed sum of squared errors,
+    # so s = N sigma^2 lets the smoothed curve sit about sigma (RMS) from the raw points.
     closed = np.vstack([xy, xy[:1]])
     s = len(xy) * smoothing_sigma ** 2
     tck, _ = splprep([closed[:, 0], closed[:, 1]], s=s, per=1)
